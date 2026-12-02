@@ -448,7 +448,7 @@ INBOX_WAKE = threading.Event()
 REDONE = {}                              # reel id -> "ok" | "failed": how its last Re-process ended (the page's toast)
 CHANGED = {"seq": 0, "list": []}         # reels an inbox Add filled in [{seq, folder}]: the page reloads them
 BOOT = os.urandom(6).hex()               # a new count each start: an open page notices the restart
-APP_DATE = "2026-11-16"                  # the day of the last change to reels_hub.py or reels2notes.py: set it with each
+APP_DATE = "2026-12-02"                  # the day of the last change to reels_hub.py or reels2notes.py: set it with each
 
 
 def _code_hash():
@@ -1886,7 +1886,7 @@ def tr_item(folder, key, full=None, since=None, late=None):
         it = {"ch": key, "id": folder.name, "title": (t.group(1).strip() if t else folder.name)[:200],
               "author": meta.get("author", ""), "date": meta.get("date", ""), "duration": meta.get("duration_s", ""),
               "url": url, "platform": meta.get("platform") or platform_of(url), "lang": lm.group(1) if lm else "",
-              "source": meta.get("transcript", ""), "lines": n, "added": int(ns[0] // 1_000_000_000)}
+              "source": meta.get("transcript", ""), "lines": n, "added": _added(folder) or int(ns[0] // 1_000_000_000)}
         st = _hub(folder)
         it["note_path"] = st.get("note_path") or ""
         it["full_flag"] = st.get("full") or ""
@@ -6437,6 +6437,8 @@ body.resizing-y,body.resizing-y *{cursor:row-resize!important;user-select:none}
 .chip:hover{border-color:var(--accent)}
 .chip.on{background:#1f2c2b;border-color:var(--accent);color:var(--text)}
 .chip .cn{font-size:10.5px;opacity:.7}
+.addrange input{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:2px 5px;font-size:12px;color-scheme:dark}
+.addrange span{font-size:12px;color:var(--muted)}
 #search{flex:1;min-width:0;padding:6px 10px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
 #list{overflow:auto;flex:1;min-height:120px;padding:0 6px 12px}
 .group{display:flex;align-items:center;gap:4px;padding:10px 6px 4px;margin-top:4px;border-radius:6px;user-select:none}
@@ -6831,9 +6833,9 @@ body:has(#bulkbar.show) #log{bottom:84px}
     </div>
     <div class="sortbar">
       <label>Group <select id="groupby"><option value="category">Category</option><option value="source">Source</option><option value="none">None</option></select></label>
-      <label>Sort <select id="sortby" title="Newest / Oldest: by the date it was posted. Just added: by when you added it here.">
+      <label>Sort <select id="sortby" title="Newest / Oldest: by the date it was posted. Newest added / Oldest added: by when you added it here.">
         <option value="posted-new">Newest</option><option value="posted-old">Oldest</option>
-        <option value="added-new">Just added</option><option value="title">A-Z</option></select></label>
+        <option value="added-new">Newest added</option><option value="added-old">Oldest added</option><option value="title">A-Z</option></select></label>
     </div>
     <div id="filters"></div>
     </div>
@@ -7056,9 +7058,9 @@ function assemble(parts, closedSet){        // the Channels group around the cha
 }
 let mode = "reels";                        // "reels" (the gallery) or "transcripts" (the catalogue of transcript-only videos)
 let tr = {channels: [], items: [], current: null, shown: ""}, trCollapsed = new Set(), trSeen = -1, trBusy = false, trAt = 0;
-let trGroupBy = "category", tfChan = new Set(), tfCat = new Set(), tfPlat = new Set(), tfTag = new Set();   // the catalogue's own grouping and filters
+let trGroupBy = "category", tfChan = new Set(), tfCat = new Set(), tfPlat = new Set(), tfTag = new Set(), tfAdded = {w: "", from: "", to: ""};   // the catalogue's own grouping and filters
 try { trCollapsed = new Set(JSON.parse(localStorage.getItem("rh-trcollapsed") || "[]")); } catch (e) {}
-try { trGroupBy = localStorage.getItem("rh-trgroupby") || trGroupBy; const f = JSON.parse(localStorage.getItem("rh-trfilters") || "{}"); tfCat = new Set(f.c || []); tfPlat = new Set(f.p || []); tfTag = new Set(f.t || []); tfChan = new Set(f.h || []); } catch (e) {}
+try { trGroupBy = localStorage.getItem("rh-trgroupby") || trGroupBy; const f = JSON.parse(localStorage.getItem("rh-trfilters") || "{}"); tfCat = new Set(f.c || []); tfPlat = new Set(f.p || []); tfTag = new Set(f.t || []); tfChan = new Set(f.h || []); tfAdded = addedIn(f.a); } catch (e) {}
 const GROUP_OPTS = {reels: [["category", "Category"], ["source", "Source"], ["none", "None"]], transcripts: [["category", "Category"], ["channel", "Channel"], ["none", "None"]]};
 try { if (!localStorage.getItem("rh-trgroup2")) { trGroupBy = "category"; localStorage.setItem("rh-trgroupby", "category"); localStorage.setItem("rh-trgroup2", "1"); } } catch (e) {}   // 2026-11-09: categories on top, once
 function setGroupOptions(m){            // the Group menu offers Channel in Transcripts and Source in Videos
@@ -7392,11 +7394,42 @@ window.addEventListener("pagehide", () => {    // tab closing: send pending save
 /* ---------- sidebar ---------- */
 /* filters: empty set = show all */
 let fPlat = new Set(), fCat = new Set(), fTag = new Set(), fChan = new Set();   // fChan: channel keys, lower case
-try { const f = JSON.parse(localStorage.getItem("rh-filters") || "{}"); fPlat = new Set(f.p || []); fCat = new Set(f.c || []); fTag = new Set(f.t || []); fChan = new Set(f.h || []); } catch (e) {}
-function saveFilters(){ try { localStorage.setItem("rh-filters", JSON.stringify({p: [...fPlat], c: [...fCat], t: [...fTag], h: [...fChan]})); } catch (e) {} }
+let fAdded = {w: "", from: "", to: ""};                                          // the Added filter (2026-12-02)
+try { const f = JSON.parse(localStorage.getItem("rh-filters") || "{}"); fPlat = new Set(f.p || []); fCat = new Set(f.c || []); fTag = new Set(f.t || []); fChan = new Set(f.h || []); fAdded = addedIn(f.a); } catch (e) {}
+function saveFilters(){ try { localStorage.setItem("rh-filters", JSON.stringify({p: [...fPlat], c: [...fCat], t: [...fTag], h: [...fChan], a: fAdded})); } catch (e) {} }
 const chKey = x => String(x.ch || "").toLowerCase();          // a video's or transcript's channel, as the filters keep it
 const tagsOf = x => (x.state ? x.state.tags : x.tags) || [];
 const hasTag = (x, t) => tagsOf(x).some(y => y.toLowerCase() === t.toLowerCase());
+/* Added date (2026-12-02, Simeon: the added date on the video and the transcript, filter and sort by it).
+   "added" is when the note was made in the reels folder (seconds); shown as the local day YYYY-MM-DD. */
+function dayOf(ts){
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function addedIn(a){
+  const o = a && typeof a === "object" ? a : {}, day = v => /^\d{4}-\d{2}-\d{2}$/.test(v || "") ? v : "";
+  return {w: ["1", "7", "30", "90", "range"].includes(o.w) ? o.w : "", from: day(o.from), to: day(o.to)};
+}
+function addedOk(x, f){
+  if (!f.w) return true;
+  if (f.w === "range") { if (!f.from && !f.to) return true; const d = dayOf(x.added); return !!d && (!f.from || d >= f.from) && (!f.to || d <= f.to); }
+  if (!x.added) return false;
+  const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - (+f.w - 1));
+  return x.added * 1000 >= start.getTime();
+}
+const ADDED_WIN = [["1", "Today"], ["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["range", "Dates"]];
+function addedRow(m, f, items, ok){
+  // m: "v" (Videos) or "t" (Transcripts); ok: the other filters, so each chip counts what it would show
+  const chips = ADDED_WIN.map(([w, label]) => {
+    const n = w === "range" ? "" : `<span class="cn">${items.filter(x => ok(x) && addedOk(x, {w})).length}</span>`;
+    return `<button class="chip ${f.w === w ? "on" : ""}" data-addw="${m}:${w}" title="${w === "range" ? "Added between two dates" : `Added ${w === "1" ? "today" : `in the last ${w} days`}`}">${label}${n}</button>`; }).join("");
+  const range = f.w === "range" ? `<div class="frow addrange"><input type="date" data-addfrom="${m}" value="${esc(f.from)}" title="Added on or after">
+      <span>to</span><input type="date" data-addto="${m}" value="${esc(f.to)}" title="Added on or before"></div>` : "";
+  return `<div class="frow"><span class="fl">Added</span>${chips}</div>${range}`;
+}
+const listDate = x => sortBy.startsWith("added") ? (x.added ? "added " + dayOf(x.added) : "") : (x.date || "");
+const addedMeta = x => x.added ? ` · <span title="Added to Reels Hub">added ${dayOf(x.added)}</span>` : "";
 function tagList(kind, attr, sel, items, platOk){
   // the Tags section of the filters pane: ticks with counts (any ticked tag matches), rename / delete on each row
   [...sel].forEach(t => tags.includes(t) || sel.delete(t));
@@ -7536,16 +7569,18 @@ function renderFilters(){
   [...fTag].forEach(t => tags.includes(t) || fTag.delete(t));
   // each list counts what the other filters leave (Source, Category, Channel, Tags), like a shop's filters
   const but = skip => r => (skip === "p" || !fPlat.size || fPlat.has(r.platform)) && (skip === "c" || !fCat.size || fCat.has(catOf(r)))
-    && (skip === "h" || !fChan.size || fChan.has(chKey(r))) && (skip === "t" || !fTag.size || [...fTag].some(t => hasTag(r, t)));
-  const narrowed = fPlat.size || fChan.size || fTag.size, okC = but("c");
+    && (skip === "h" || !fChan.size || fChan.has(chKey(r))) && (skip === "t" || !fTag.size || [...fTag].some(t => hasTag(r, t)))
+    && (skip === "a" || addedOk(r, fAdded));
+  const narrowed = fPlat.size || fChan.size || fTag.size || fAdded.w, okC = but("c");
   const chans = chanOpts(reels, r => r.ch, r => r.chname, but("h"), fChan);
-  const active = fPlat.size + fCat.size + fTag.size + fChan.size;
+  const active = fPlat.size + fCat.size + fTag.size + fChan.size + (fAdded.w ? 1 : 0);
   setFilters((plats.length > 1 || fPlat.size ? `<div class="frow"><span class="fl">Source</span>${plats.map(p =>
       chip("data-fplat", p, pbadge({platform: p}) + " " + esc(p), fPlat.has(p), count(r => r.platform === p))).join("")}</div>` : "")
     + flist("cat", "Category", "data-fcat", ["", ...orderCats(cats).filter(c => !chanCats.has(c)), ...orderCats(cats).filter(c => chanCats.has(c))].map(c => ({val: c, label: c || "Unassigned", chan: chanCats.has(c), n: count(r => catOf(r) === c && okC(r))}))
         .filter(o => !narrowed || o.n || fCat.has(o.val)), fCat)
     + (chans.length ? flist("chan", "Channel", "data-fchan", chans, fChan) : "")
     + tagList("tag", "data-ftag", fTag, reels, but("t"))
+    + addedRow("v", fAdded, reels, but("a"))
     + (active ? `<div class="frow"><button class="link" id="fclear">Clear filters (${active})</button></div>` : ""));
 }
 
@@ -7554,6 +7589,7 @@ function matches(r, q){
   if (fCat.size && !fCat.has(catOf(r))) return false;
   if (fChan.size && !fChan.has(chKey(r))) return false;
   if (fTag.size && ![...fTag].some(t => hasTag(r, t))) return false;
+  if (!addedOk(r, fAdded)) return false;
   if (!q) return true;
   return [r.label, r.platform, r.caption, r.author, r.notes, fromName(r), ...tagsOf(r), ...r.transcript.map(x=>x.text), ...r.ocr.map(x=>x.text),
           ...r.state.favorites.map(f=>f.text)].join(" ").toLowerCase().includes(q);
@@ -7566,6 +7602,7 @@ function sortReels(list){
     "posted-new": (a, b) => (b.date || "").localeCompare(a.date || "") || (b.added || 0) - (a.added || 0),
     "posted-old": (a, b) => (a.date || "9999").localeCompare(b.date || "9999") || (a.added || 0) - (b.added || 0),
     "added-new":  (a, b) => (b.added || 0) - (a.added || 0),
+    "added-old":  (a, b) => (a.added || 9e12) - (b.added || 9e12),
     "title":      (a, b) => a.label.localeCompare(b.label, undefined, {sensitivity: "base"}) || a.version - b.version,
   }[sortBy] || (() => 0);
   return [...list].sort(by);
@@ -7687,7 +7724,7 @@ function reelItem(r, sub){
       <div class="item ${sub ? "sub" : ""} ${current && current.id===r.id?"active":""} ${selected.has(r.id)?"sel":""}" data-id="${esc(r.id)}" draggable="true">
         ${r.shots[0] ? `<img loading="lazy" src="${shotUrl(r, r.shots[0])}" alt="">` : `<img alt="">`}
         <div><div class="t">${esc(r.label)}</div>
-        <div class="s">${pbadge(r)}${vtag(r)} ${esc(r.author)} · ${esc(r.date)}${r.state.favorites.length?` · <span class="fc">&#9733; ${r.state.favorites.length}</span>`:""}${fromBadge(r)}${tagsOf(r).length ? ` · <span class="ttg">${tagsOf(r).map(t => "#" + esc(t)).join(" ")}</span>` : ""}</div></div>
+        <div class="s">${pbadge(r)}${vtag(r)} ${esc(r.author)} · ${esc(listDate(r))}${r.state.favorites.length?` · <span class="fc">&#9733; ${r.state.favorites.length}</span>`:""}${fromBadge(r)}${tagsOf(r).length ? ` · <span class="ttg">${tagsOf(r).map(t => "#" + esc(t)).join(" ")}</span>` : ""}</div></div>
       </div>`;
 }
 function renderList(){
@@ -7707,7 +7744,7 @@ function renderList(){
     sg.subs.forEach(x => { filtered.push(...x.items); if (!hidden && !collapsed.has(subKey(g.cat, x.key))) shown.push(...x.items); });
     filtered.push(...sg.loose);
     if (!hidden) shown.push(...sg.loose);
-    if (g.kind === "cat" && !items.length && (q || fPlat.size || fTag.size || fChan.size)) return;     // filtering: empty categories are left out
+    if (g.kind === "cat" && !items.length && (q || fPlat.size || fTag.size || fChan.size || fAdded.w)) return;     // filtering: empty categories are left out
     if (g.kind === "source" && !items.length) return;
     const name = g.cat || "";
     let html = `<div class="group ${closed?"closed":""}" ${g.kind === "cat" ? `data-cat="${esc(g.cat)}"` : ""} data-label="${esc(g.label)}">
@@ -7980,7 +8017,7 @@ function renderGallery(){
   for (const g of groups) {
     if (g.kind === "cat" && !catShown(g.cat)) continue;
     const items = sortReels(reels.filter(r => g.test(r) && matches(r, q)));
-    if (!items.length && (g.kind !== "cat" || q || fPlat.size || fTag.size || fChan.size)) continue;
+    if (!items.length && (g.kind !== "cat" || q || fPlat.size || fTag.size || fChan.size || fAdded.w)) continue;
     if (g.chan && !chHead) { chHead = true; html += `<h2 class="gchan">Channels</h2>`; }
     const card = r => `
         <div class="gcard ${current && current.id===r.id?"active":""} ${selected.has(r.id)?"sel":""}" data-open="${esc(r.id)}" tabindex="0" draggable="true">
@@ -7989,7 +8026,7 @@ function renderGallery(){
             ${r.state.favorites.length ? `<span class="gstar">&#9733; ${r.state.favorites.length}</span>` : ""}
             ${r.slides ? `<span class="gdur">${r.slides.length} slides</span>` : r.duration ? `<span class="gdur">${mmss(+r.duration)}</span>` : ""}</div>
           <div class="gtitle">${esc(r.label)}</div>
-          <div class="s">${pbadge(r)}${vtag(r)} ${esc(r.author)} · ${esc(r.date)}${fromBadge(r)}</div>
+          <div class="s">${pbadge(r)}${vtag(r)} ${esc(r.author)} · ${esc(listDate(r))}${fromBadge(r)}</div>
         </div>`;
     const sg = g.kind === "cat" ? subGroups(items, g.cat, r => r.ch, r => r.chname) : {subs: [], loose: items};
     const body = !items.length ? `<div class="ggrid"><div class="gdrop">Drop reels here</div></div>`
@@ -8081,7 +8118,7 @@ function render(r){
         <button class="btn small" id="newver" title="Process the video again as a separate copy; this version and its favorites stay">+ New version</button>
         ${mayDelete() ? `<button class="btn small danger" id="delone">Delete this reel</button>` : ""}</div>
       <div class="meta shline" id="shline" hidden></div>
-      <div class="meta">${esc(r.author)} · ${esc(r.date)}${r.slides ? ` · ${r.slides.length} slides` : r.duration?` · ${Math.round(r.duration)}s`:""}${r.url?` · <a href="${esc(r.url)}" target="_blank" rel="noopener">Open on ${esc(r.platform)}</a> · <button class="link" id="copylink" title="${esc(r.url)}">Copy link</button>`:""}</div>
+      <div class="meta">${esc(r.author)} · <span title="Posted">${esc(r.date)}</span>${addedMeta(r)}${r.slides ? ` · ${r.slides.length} slides` : r.duration?` · ${Math.round(r.duration)}s`:""}${r.url?` · <a href="${esc(r.url)}" target="_blank" rel="noopener">Open on ${esc(r.platform)}</a> · <button class="link" id="copylink" title="${esc(r.url)}">Copy link</button>`:""}</div>
       <div class="meta">${r.obsidian && r.obsidian.uri ? `Obsidian note: <a href="${esc(r.obsidian.uri)}" title="${esc(r.obsidian.path || "")}">${esc(r.obsidian.name)}</a>` : (r.obsidian && r.obsidian.error ? esc(r.obsidian.error) : "")}
         ${r.transcript.length || r.slides ? ` · <button class="link" id="copyai" title="Copies your Obsidian AI prompt with this transcript - paste it into ChatGPT or Claude">Copy AI prompt</button>` : ""}</div>
     </div>
@@ -8584,7 +8621,7 @@ document.addEventListener("click", async e => {
   if ((el = c("[data-tfchan]"))) { const v = el.dataset.tfchan; tfChan.has(v) ? tfChan.delete(v) : tfChan.add(v); saveTrFilters(); return renderTrList(); }
   if ((el = c("[data-tfplat]"))) { const v = el.dataset.tfplat; tfPlat.has(v) ? tfPlat.delete(v) : tfPlat.add(v); saveTrFilters(); return renderTrList(); }
   if ((el = c("[data-tfcat]"))) { const v = el.dataset.tfcat; tfCat.has(v) ? tfCat.delete(v) : tfCat.add(v); saveTrFilters(); return renderTrList(); }
-  if (t.id === "tfclear") { tfChan.clear(); tfCat.clear(); tfPlat.clear(); tfTag.clear(); saveTrFilters(); return renderTrList(); }
+  if (t.id === "tfclear") { tfChan.clear(); tfCat.clear(); tfPlat.clear(); tfTag.clear(); tfAdded = addedIn(); saveTrFilters(); return renderTrList(); }
   if ((el = c("[data-trrm]"))) return trRemoveChannel(el.dataset.trrm);
   if ((el = c("[data-trresume]"))) return trResume(el.dataset.trresume);
   if ((el = c("[data-trredo]"))) return trRedo(el.dataset.trredo);
@@ -8621,7 +8658,10 @@ document.addEventListener("click", async e => {
   if ((el = c("[data-fplat]"))) { const v = el.dataset.fplat; fPlat.has(v) ? fPlat.delete(v) : fPlat.add(v); saveFilters(); return renderList(); }
   if ((el = c("[data-fcat]"))) { const v = el.dataset.fcat; fCat.has(v) ? fCat.delete(v) : fCat.add(v); saveFilters(); return renderList(); }
   if ((el = c("[data-fchan]"))) { const v = el.dataset.fchan; fChan.has(v) ? fChan.delete(v) : fChan.add(v); saveFilters(); return renderList(); }
-  if (t.id === "fclear") { fPlat.clear(); fCat.clear(); fTag.clear(); fChan.clear(); saveFilters(); return renderList(); }
+  if (t.id === "fclear") { fPlat.clear(); fCat.clear(); fTag.clear(); fChan.clear(); fAdded = addedIn(); saveFilters(); return renderList(); }
+  if ((el = c("[data-addw]"))) { const [m, w] = el.dataset.addw.split(":"), f = m === "t" ? tfAdded : fAdded;
+    f.w = f.w === w ? "" : w;
+    if (m === "t") { saveTrFilters(); return renderTrList(); } saveFilters(); return renderList(); }
   if ((el = c("[data-mv]"))) { const [i, d] = el.dataset.mv.split(":").map(Number), favs = current.state.favorites, j = i + d;
     if (j >= 0 && j < favs.length) { favs.splice(j, 0, favs.splice(i, 1)[0]); saveState(current, true); renderFavs(current);
       const card = document.querySelector(`.fav[data-i="${j}"]`); card && card.scrollIntoView({block:"nearest", inline:"nearest"}); } return; }
@@ -8764,6 +8804,9 @@ document.addEventListener("input", e => {
   }
 });
 document.addEventListener("change", async e => {
+  { const el = e.target, m = el.dataset && (el.dataset.addfrom || el.dataset.addto);
+    if (m) { const f = m === "t" ? tfAdded : fAdded; f[el.dataset.addfrom ? "from" : "to"] = /^\d{4}-\d{2}-\d{2}$/.test(el.value) ? el.value : "";
+      if (m === "t") { saveTrFilters(); return renderTrList(); } saveFilters(); return renderList(); } }
   if (e.target.tagName === "SELECT" && e.target.closest("#editor") === null) setTimeout(() => e.target.blur(), 0);
   if ((e.target.id === "groupby" || e.target.id === "sortby") && mode === "transcripts") {
     trGroupBy = $("#groupby").value; sortBy = $("#sortby").value;
@@ -9144,12 +9187,13 @@ async function loadTr(){
 }
 const trCatOf = it => cats.includes(it.category) ? it.category : "";
 const chanName = key => { const c = tr.channels.find(x => x.key === key); return c ? c.name : key; };
-function saveTrFilters(){ try { localStorage.setItem("rh-trfilters", JSON.stringify({c: [...tfCat], p: [...tfPlat], t: [...tfTag], h: [...tfChan]})); } catch (e) {} }
+function saveTrFilters(){ try { localStorage.setItem("rh-trfilters", JSON.stringify({c: [...tfCat], p: [...tfPlat], t: [...tfTag], h: [...tfChan], a: tfAdded})); } catch (e) {} }
 function trMatches(it, q){
   if (tfChan.size && !tfChan.has(chKey(it))) return false;
   if (tfPlat.size && !tfPlat.has(it.platform)) return false;
   if (tfCat.size && !tfCat.has(trCatOf(it))) return false;
   if (tfTag.size && ![...tfTag].some(t => hasTag(it, t))) return false;
+  if (!addedOk(it, tfAdded)) return false;
   if (!q) return true;
   const ch = tr.channels.find(c => c.key === it.ch);
   return `${it.title} ${it.author} ${it.date} ${ch ? ch.name + " " + ch.handle : ""} ${it.category} ${tagsOf(it).join(" ")}`.toLowerCase().includes(q);
@@ -9163,16 +9207,18 @@ function renderTrFilters(){
   const chip = (attr, val, label, on, n) => `<button class="chip ${on?"on":""}" ${attr}="${esc(val)}">${label}<span class="cn">${n}</span></button>`;
   [...tfTag].forEach(t => tags.includes(t) || tfTag.delete(t));
   const but = skip => it => (skip === "p" || !tfPlat.size || tfPlat.has(it.platform)) && (skip === "c" || !tfCat.size || tfCat.has(trCatOf(it)))
-    && (skip === "h" || !tfChan.size || tfChan.has(chKey(it))) && (skip === "t" || !tfTag.size || [...tfTag].some(t => hasTag(it, t)));
-  const narrowed = tfPlat.size || tfChan.size || tfTag.size, okC = but("c");
+    && (skip === "h" || !tfChan.size || tfChan.has(chKey(it))) && (skip === "t" || !tfTag.size || [...tfTag].some(t => hasTag(it, t)))
+    && (skip === "a" || addedOk(it, tfAdded));
+  const narrowed = tfPlat.size || tfChan.size || tfTag.size || tfAdded.w, okC = but("c");
   const chans = chanOpts(tr.items, it => it.ch, it => chanName(it.ch), but("h"), tfChan);
-  const active = tfPlat.size + tfCat.size + tfTag.size + tfChan.size;
+  const active = tfPlat.size + tfCat.size + tfTag.size + tfChan.size + (tfAdded.w ? 1 : 0);
   setFilters((plats.length > 1 || tfPlat.size ? `<div class="frow"><span class="fl">Source</span>${plats.map(p =>
       chip("data-tfplat", p, pbadge({platform: p}) + " " + esc(p), tfPlat.has(p), count(it => it.platform === p))).join("")}</div>` : "")
     + flist("tcat", "Category", "data-tfcat", ["", ...orderCats(cats).filter(c => !chanCats.has(c)), ...orderCats(cats).filter(c => chanCats.has(c))].map(c => ({val: c, label: c || "Unassigned", chan: chanCats.has(c), n: count(it => trCatOf(it) === c && okC(it))}))
         .filter(o => !narrowed || o.n || tfCat.has(o.val)), tfCat)
     + (chans.length ? flist("tchan", "Channel", "data-tfchan", chans, tfChan) : "")
     + tagList("ttag", "data-tftag", tfTag, tr.items, but("t"))
+    + addedRow("t", tfAdded, tr.items, but("a"))
     + (active ? `<div class="frow"><button class="link" id="tfclear">Clear filters (${active})</button></div>` : ""));
 }
 function trGroups(){
@@ -9186,7 +9232,7 @@ function renderTrList(){
   catSubKeys.clear();
   const q = $("#search").value.trim().toLowerCase();
   renderTrFilters();
-  const filtering = q || tfChan.size || tfCat.size || tfPlat.size || tfTag.size;
+  const filtering = q || tfChan.size || tfCat.size || tfPlat.size || tfTag.size || tfAdded.w;
   const parts = [];
   const groups = trGroups();
   groups.forEach((g, gi) => {
@@ -9213,7 +9259,7 @@ function renderTrList(){
     const trItem = (it, sub) => `
       <div class="item tr ${sub ? "sub" : ""} ${tr.current && tr.current.ch === it.ch && tr.current.id === it.id ? "active" : ""}" data-tid="${esc(it.ch)}/${esc(it.id)}" draggable="true">
         <div><div class="t">${esc(it.title)}</div>
-        <div class="s">${g.kind !== "channel" && !sub ? esc(chanName(it.ch)) + " · " : ""}${esc(it.date)}${it.duration ? ` · ${mmss(+it.duration)}` : ""} · ${srcBadge(it)}${g.kind !== "cat" && trCatOf(it) ? ` · <span class="tcat">${esc(trCatOf(it))}</span>` : ""}${it.full ? ` · <span class="fc" title="This video is in Videos, in full">&#9654; video</span>` : ""}${it.note || !vault.ok ? "" : ` · <span title="No Obsidian note yet">no note</span>`}${tagsOf(it).length ? ` · <span class="ttg">${tagsOf(it).map(t => "#" + esc(t)).join(" ")}</span>` : ""}</div></div>
+        <div class="s">${g.kind !== "channel" && !sub ? esc(chanName(it.ch)) + " · " : ""}${esc(listDate(it))}${it.duration ? ` · ${mmss(+it.duration)}` : ""} · ${srcBadge(it)}${g.kind !== "cat" && trCatOf(it) ? ` · <span class="tcat">${esc(trCatOf(it))}</span>` : ""}${it.full ? ` · <span class="fc" title="This video is in Videos, in full">&#9654; video</span>` : ""}${it.note || !vault.ok ? "" : ` · <span title="No Obsidian note yet">no note</span>`}${tagsOf(it).length ? ` · <span class="ttg">${tagsOf(it).map(t => "#" + esc(t)).join(" ")}</span>` : ""}</div></div>
       </div>`;
     const chPlat = key => { const c = tr.channels.find(x => x.key === key); return c ? c.platform : ""; };
     if (!closed) html += items.length
@@ -9297,7 +9343,7 @@ function renderTrMain(){
   $("#main").innerHTML = `
   <div class="trview">
     <h2>${esc(it.title)}</h2>
-    <div class="meta">${esc(ch ? ch.name : it.author)} · ${esc(it.date)}${it.duration ? ` · ${mmss(+it.duration)}` : ""}${it.lang ? ` · ${esc(it.lang)}` : ""} · ${srcBadge(it)} ${esc(srcText(it))}${it.url ? ` · <a href="${esc(it.url)}" target="_blank" rel="noopener">Open on ${esc(it.platform)}</a> · <button class="link" id="trcopylink" title="${esc(it.url)}">Copy link</button>` : ""}</div>
+    <div class="meta">${esc(ch ? ch.name : it.author)} · <span title="Posted">${esc(it.date)}</span>${addedMeta(it)}${it.duration ? ` · ${mmss(+it.duration)}` : ""}${it.lang ? ` · ${esc(it.lang)}` : ""} · ${srcBadge(it)} ${esc(srcText(it))}${it.url ? ` · <a href="${esc(it.url)}" target="_blank" rel="noopener">Open on ${esc(it.platform)}</a> · <button class="link" id="trcopylink" title="${esc(it.url)}">Copy link</button>` : ""}</div>
     <div class="meta">${it.note ? `Obsidian note: <a href="${esc(it.note.uri)}" title="${esc(it.note.path)}">${esc(it.note.name)}</a>` : (vault.ok ? "No Obsidian note yet (it is made when the run finishes this video)" : "Obsidian vault not set: see Settings")}${it.full ? ` · <span class="from" title="Processed in full: video, snapshots, on-screen text">&#9654; in your videos</span>` : ""}</div>
     <label class="catsel">Category ${trCatSelect(it)}</label>
     ${tagBox(it.tags || [], "ttags")}
