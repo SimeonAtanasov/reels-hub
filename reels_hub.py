@@ -937,12 +937,30 @@ def parse_note(folder):
 
 
 def _added(folder):
-    """When the reel was processed (creation time of its note)."""
-    try:
-        st = (folder / "note.md").stat()
-        return int(getattr(st, "st_birthtime", 0) or st.st_ctime)
-    except OSError:
-        return 0
+    """When the video came into the library, in seconds (0: unknown): its download, or for a transcript-only folder
+    the fetch of its transcript. Read from video.info.json, which is written once at that moment and never again.
+    Not from note.md alone: every save of a video's state rewrites note.md (its Favorites section), and a rewritten
+    file gets a new creation time, so a star or a category made a video look added that day (2026-12-02: on the
+    laptop the category batches of 11 and 12 November showed as the day hundreds of videos were added). The
+    earliest of the creation and change times of video.info.json and note.md counts, so a copy to another drive
+    that gives the files new creation times does not move it either. A New version folder (_vN) shares
+    video.info.json with its original (a hard link): there the folder's own creation time counts, with note.md's."""
+    version = re.search(r"_v\d+$", folder.name) is not None
+    times = []
+    for p in (folder / "note.md",) + (() if version else (folder / "video.info.json",)):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        times += [getattr(st, "st_birthtime", 0) or st.st_ctime, st.st_mtime]
+    if version:
+        try:
+            st = folder.stat()
+            times.append(getattr(st, "st_birthtime", 0) or st.st_ctime)
+        except OSError:
+            pass
+    times = [t for t in times if t and t > 0]
+    return int(min(times)) if times else 0
 
 
 def manual_shots(folder):
