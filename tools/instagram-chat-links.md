@@ -45,7 +45,7 @@ Tested on 2026-11-10 in Chrome on a chat of over 1,200 messages: it loaded the w
 // Reels Hub: get every reel and post link from an Instagram chat (made for the chat with yourself).
 // Reads your own open page and sends nothing anywhere. How to use it: tools/instagram-chat-links.md
 (async () => {
-  const SINCE = '';           // e.g. '2026-11-10': only links sent on or after that day ('' = whole chat)
+  const SINCE = '2026-11-18';           // e.g. '2026-11-10': only links sent on or after that day ('' = whole chat)
   const AFTER = '';           // e.g. the last link of your previous list: only links sent after it ('' = whole chat)
   const NEWEST_FIRST = false; // true: newest first; false: oldest first
 
